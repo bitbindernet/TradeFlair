@@ -114,6 +114,53 @@ Start-PodeServer {
     Add-PodeEndpoint -Address * -Port 9054 -name api.tradeflair.bitbinder.net -Protocol Http
     New-PodeLoggingMethod -Terminal | Enable-PodeErrorLogging
 
+    # Opt-in private endpoint; the token is separate from the public read API.
+    $devvitIngestionPath = Join-Path (Get-Location) 'devvit-ingestion.ps1'
+    Add-PodeRoute -Method Post -Path '/api/devvit/comments/batch' -ScriptBlock {
+        . $using:devvitIngestionPath
+        $token = $env:TRADEFLAIR_DEVVIT_TOKEN
+        if ([string]::IsNullOrWhiteSpace($token) -or $token.Length -lt 32) {
+            Write-PodeJsonResponse -StatusCode 503 -Value @{error='Delivery not configured'}
+            return
+        }
+        if (-not (Test-DevvitAuthorization -Header ([string]$WebEvent.Headers['Authorization']) -Token $token)) {
+            Write-PodeJsonResponse -StatusCode 401 -Value @{error='Unauthorized'}
+            return
+        }
+
+        $records = $WebEvent.Data.records
+        if ($records -isnot [System.Collections.IList] -or $records.Count -lt 1 -or $records.Count -gt 20) {
+            Write-PodeJsonResponse -StatusCode 400 -Value @{error='Expected 1 to 20 records'}
+            return
+        }
+
+        $connection = 'devvit-' + [Guid]::NewGuid().ToString('N')
+        $opened = $false
+        try {
+            Open-mySqlConnection -ConnectionName $connection -Server $ENV:MYSQL_SERVER -Port $ENV:MYSQL_SERVER_PORT -Database redditbot -credential $(New-Object -TypeName 'System.Management.Automation.PsCredential' -ArgumentList $ENV:MYSQL_USER,$using:ss) -ErrorAction Stop
+            $opened = $true
+            $accepted = @()
+            foreach ($item in $records) {
+                try {
+                    $normalized = ConvertTo-DevvitInboxRecord -Record $item
+                    $accepted += Save-DevvitInboxRecord -Record $normalized -ConnectionName $connection
+                }
+                catch {
+                    # Do not log bodies, author names, tokens or SQL parameters.
+                    Write-Warning '[TradeFlair] Devvit inbox record rejected; withholding receipt'
+                }
+            }
+            Write-PodeJsonResponse -Value @{accepted=@($accepted); rejected=($records.Count - $accepted.Count)}
+        }
+        catch {
+            Write-Warning '[TradeFlair] Devvit inbox unavailable'
+            Write-PodeJsonResponse -StatusCode 503 -Value @{error='Inbox unavailable'}
+        }
+        finally {
+            if ($opened) { Close-SqlConnection -ConnectionName $connection -ErrorAction SilentlyContinue }
+        }
+    }
+
     Add-PodeRoute -Method Get -Path '/' -ScriptBlock {
         Write-PodeHtmlResponse -Value @"
         <html>

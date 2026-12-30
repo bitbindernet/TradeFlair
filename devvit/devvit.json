@@ -22,5 +22,29 @@
         "api.tradeflair.bitbinder.net"
       ]
     }
+  },
+  "scheduler": {
+    "tasks": {
+      "drainOutbox": {
+        "endpoint": "/internal/tasks/drain-outbox",
+        "cron": "*/5 * * * *"
+      }
+    }
+  },
+  "settings": {
+    "global": {
+      "deliveryToken": {
+        "type": "string",
+        "label": "TradeFlair API bearer token",
+        "isSecret": true
+      }
+    },
+    "subreddit": {
+      "deliveryEnabled": {
+        "type": "boolean",
+        "label": "Enable external comment delivery",
+        "defaultValue": false
+      }
+    }
   }
 }
