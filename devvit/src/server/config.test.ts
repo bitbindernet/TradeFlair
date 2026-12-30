@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getTrackedSubreddit, isTrackedTradeThread } from './config';
+import { getTrackedSubreddit, isTrackedTradeThread } from './config.ts';
 
 test('matches subreddit names case-insensitively', () => {
   assert.equal(getTrackedSubreddit('currencytradingcards')?.name, 'Currencytradingcards');

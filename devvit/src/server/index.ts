@@ -6,12 +6,12 @@ import type {
   OnCommentDeleteRequest,
   TriggerResponse,
 } from '@devvit/web/shared';
-import { isTrackedTradeThread } from './config';
+import { isTrackedTradeThread } from './config.ts';
 import {
   enqueueComment,
   getPendingCount,
   removeStoredBodyAndQueueDeletion,
-} from './outbox';
+} from './outbox.ts';
 
 const app = new Hono();
 
