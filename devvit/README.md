@@ -79,10 +79,24 @@ Get-Content "$env:USERPROFILE\.devvit\token" -Raw
 
 The workflow exposes it to the CLI as `DEVVIT_AUTH_TOKEN`.
 
-## Planned v0.0.2
+## v0.0.2 transport (issue #8)
 
-- request approval for the exact domain `api.tradeflair.bitbinder.net` via upload/playtest and confirm approval in Developer Settings before making any HTTP requests,
-- add a scheduled outbox-drain task,
-- POST queued comments in batches,
-- acknowledge Redis records only after a successful API response,
-- retry failures by leaving them in the outbox.
+- A scheduled task attempts up to 20 oldest queue records every five minutes.
+- HTTP Fetch uses the exact approved HTTPS hostname and a secret bearer token.
+- The API returns durable per-record receipts (comment fullname plus snapshot version).
+- Redis removes only the matching snapshot after receipt; a newer event remains queued.
+- Redirects, timeouts, invalid responses and rejected records are retained for retry.
+- Delete tombstones replace pending payloads and prevent late create delivery from resurrecting content.
+- Logs contain counts, queue age and HTTP status, not message bodies or tokens.
+
+Delivery is **disabled by default per subreddit**, and the API token defaults to unset.
+Do not enable it on production installations until a test database/playtest validates the
+flow, Reddit approves data transfer, and the privacy/deletion path is ready.
+Configure the global secret `deliveryToken` to match the service-side
+`TRADEFLAIR_DEVVIT_TOKEN` (random, at least 32 characters). Set the subreddit
+`deliveryEnabled` flag only on the selected pilot installation after verifying
+the correct database and thread allow-list.
+
+The backend writes to an isolated MySQL inbox, not the live `users`, `messages`
+or `flair` tables. Issue #10 consumes these events and handles legacy deduplication,
+deletions, and trade processing. See [API setup](../api/README.md).

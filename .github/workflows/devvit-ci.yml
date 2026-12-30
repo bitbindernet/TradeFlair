@@ -4,12 +4,20 @@ on:
   pull_request:
     paths:
       - 'devvit/**'
+      - 'api/api.ps1'
+      - 'api/devvit-ingestion.ps1'
+      - 'api/tests/**'
+      - 'Database/devvit_comment_inbox.sql'
       - '.github/workflows/devvit-*.yml'
   push:
     branches-ignore:
       - main
     paths:
       - 'devvit/**'
+      - 'api/api.ps1'
+      - 'api/devvit-ingestion.ps1'
+      - 'api/tests/**'
+      - 'Database/devvit_comment_inbox.sql'
       - '.github/workflows/devvit-*.yml'
 
 jobs:
@@ -27,3 +35,17 @@ jobs:
       - run: npm run test:types
       - run: npm run test:unit
       - run: npm run build
+
+  backend-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PowerShell API source and ingestion contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $errors = $null
+          $tokens = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/api/api.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+          ./api/tests/devvit-ingestion.tests.ps1

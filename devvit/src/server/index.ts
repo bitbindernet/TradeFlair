@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
-import { createServer, getServerPort } from '@devvit/web/server';
+import { createServer, getServerPort, settings } from '@devvit/web/server';
 import type {
   OnCommentCreateRequest,
   OnCommentDeleteRequest,
@@ -9,10 +9,14 @@ import type {
 import { isTrackedTradeThread } from './config.ts';
 import { normalizeCommentCreate } from './ingest.ts';
 import {
+  acknowledge,
+  peekPending,
   enqueueComment,
   getPendingCount,
   removeStoredBodyAndQueueDeletion,
 } from './outbox.ts';
+
+import { deliverBatch } from './delivery.ts';
 
 const app = new Hono();
 
@@ -64,6 +68,21 @@ app.post('/internal/triggers/on-comment-delete', async (c) => {
 
   console.log(`[TradeFlair] queued deletion tombstone for ${input.commentId}`);
   return c.json<TriggerResponse>({ status: 'ok' });
+});
+
+app.post('/internal/tasks/drain-outbox', async (c) => {
+  // Default OFF: even a development upload must not send Reddit data externally.
+  if (await settings.get<boolean>('deliveryEnabled') !== true) {
+    return c.json({ status: 'disabled' });
+  }
+  const token = await settings.get<string>('deliveryToken');
+  if (!token?.trim() || token.length < 32) {
+    console.warn('[TradeFlair] delivery enabled but API token missing');
+    return c.json({ status: 'missing-token' }, 503);
+  }
+  const result = await deliverBatch({ token, queue: { peek: peekPending, acknowledge } });
+  console.log('[TradeFlair] delivery', JSON.stringify({ ...result, pending: await getPendingCount() }));
+  return c.json(result);
 });
 
 serve({
