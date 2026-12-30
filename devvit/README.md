@@ -35,6 +35,16 @@ The Vite build creates `dist/server/index.cjs`. The CLI packages the app using `
 6. Optionally enable collection only for dummy data. Create, edit and delete a test comment on the test thread, verify trigger logs and queue state in Devvit; verify unrelated post comments are not collected. Disable collection and sandbox writes afterward. Private sandbox data must not be sent externally.
 7. Capture result evidence and complete REVIEW.md before upload/submission. The installed test must be exercised; mocked tests do not prove hosted Reddit APIs work.
 
+## Fetch Domains
+
+| Domain | Why TradeFlair requires it |
+| --- | --- |
+| `api.tradeflair.bitbinder.net` | First-party TradeFlair service used by the existing Data API bot. The migration adapter sends scoped comment snapshots and deletion markers to the existing trade-processing service and will retrieve narrowly typed Reddit actions from it. This preserves historic trade records and moderation configuration without exposing a general Reddit API proxy. |
+
+TradeFlair requests review of this domain under the Data API app migration pathway. Only authenticated HTTPS calls to this exact hostname are permitted; no off-site account, login, advertising, or generic user-facing integration is required for the Devvit adapter. The external service integration is not ready for production: the comment staging endpoint is implemented in source, action request/result endpoints are planned, and hosted integration and deletion propagation are not yet validated. External delivery and polling are disabled by default and disallowed in private sandbox installations.
+
+The sandbox review demonstration works entirely within Reddit and does not contact that domain. See [review status and outstanding requirements](REVIEW.md).
+
 ## Integration contract
 
 Comment outbox: POST HTTPS `/api/devvit/comments/batch`, bearer secret, version-specific acknowledgements. CommentCreate/CommentUpdate/CommentDelete snapshots. Deletes are terminal; delayed creates cannot supersede an edit in the pending queue. The companion staging schema must be applied before enabling delivery. The staging inbox does not alter trade counts.
