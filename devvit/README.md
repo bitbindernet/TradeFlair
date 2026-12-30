@@ -65,7 +65,7 @@ npm run deploy
 npx devvit publish
 ```
 
-The GitHub deploy workflow performs `devvit upload` only. Publishing remains a deliberate/manual release step.
+The GitHub deploy workflow performs `devvit upload` only. Publishing remains a deliberate/manual release step. This scaffold requests HTTP Fetch access for the existing TradeFlair API hostname, but does not send Reddit content off-platform. Confirm domain approval and review the data-handling policy before enabling delivery.
 
 ## GitHub Actions authentication
 
@@ -81,7 +81,7 @@ The workflow exposes it to the CLI as `DEVVIT_AUTH_TOKEN`.
 
 ## Planned v0.0.2
 
-- add approved TradeFlair API domain to `permissions.http.domains`,
+- request approval for the exact domain `api.tradeflair.bitbinder.net` via upload/playtest and confirm approval in Developer Settings before making any HTTP requests,
 - add a scheduled outbox-drain task,
 - POST queued comments in batches,
 - acknowledge Redis records only after a successful API response,
