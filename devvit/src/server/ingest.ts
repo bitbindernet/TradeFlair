@@ -1,9 +1,10 @@
 import type { OnCommentCreateRequest, OnCommentUpdateRequest } from '@devvit/web/shared';
 import { isTrackedTradeThread } from './config.ts';
+import type { Scope } from './reddit/scope.ts';
 import type { QueuedComment } from './outbox.ts';
 
 export type CommentIngestResult =
-  | { status: 'ignored'; reason: 'missing-comment' | 'untracked-thread' }
+  | { status: 'ignored'; reason: 'missing-comment' | 'untracked-thread' | 'wrong-subreddit' }
   | { status: 'queued'; record: QueuedComment };
 
 export function toIso(value: unknown): string | undefined {
@@ -22,7 +23,8 @@ export function normalizeCommentEvent(
   input: OnCommentCreateRequest | OnCommentUpdateRequest,
   eventType: 'CommentCreate' | 'CommentUpdate',
   observedAt = new Date(),
-  tracked = isTrackedTradeThread
+  tracked = isTrackedTradeThread,
+  scope?: Scope
 ): CommentIngestResult {
   const comment = input.comment;
   const subreddit = input.subreddit;
@@ -31,7 +33,18 @@ export function normalizeCommentEvent(
     return { status: 'ignored', reason: 'missing-comment' };
   }
 
-  if (!tracked(subreddit?.name, comment.postId)) {
+  // Update events may omit the subreddit object. Require a matching event
+  // subreddit identifier and verify any additional identifier before using
+  // the trusted installation's canonical name.
+  if (scope) {
+    const ids = [subreddit?.id, comment.subredditId].filter(Boolean);
+    if (!ids.length || ids.some(id => id !== scope.subredditId) ||
+        (subreddit?.name && subreddit.name.toLowerCase() !== scope.subredditName.toLowerCase())) {
+      return { status: 'ignored', reason: 'wrong-subreddit' };
+    }
+  }
+  const subredditName = scope?.subredditName ?? subreddit?.name;
+  if (!tracked(subredditName, comment.postId)) {
     return { status: 'ignored', reason: 'untracked-thread' };
   }
 
@@ -42,8 +55,8 @@ export function normalizeCommentEvent(
       commentId: comment.id,
       postId: comment.postId,
       parentId: comment.parentId,
-      subredditId: subreddit?.id ?? comment.subredditId,
-      subredditName: subreddit?.name,
+      subredditId: scope?.subredditId ?? (subreddit?.id || comment.subredditId),
+      subredditName,
       authorId: input.author?.id,
       authorName: input.author?.name ?? comment.author,
       body: comment.deleted ? undefined : comment.body,

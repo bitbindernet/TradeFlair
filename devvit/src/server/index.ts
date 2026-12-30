@@ -36,10 +36,15 @@ async function requireModerator(subreddit: Awaited<ReturnType<typeof reddit.getC
   if (!user || !(await subreddit.getModerators({username:user.username,limit:1}).all()).some(mod => mod.username.toLowerCase() === user.username.toLowerCase())) throw new Error('Moderator required');
 }
 async function collect(input: OnCommentCreateRequest | OnCommentUpdateRequest, type: 'CommentCreate' | 'CommentUpdate') {
-  if (await settings.get<boolean>('collectionEnabled') !== true) return;
-  const {scope} = await installation();
-  if (input.subreddit?.id !== scope.subredditId) return;
-  const result = normalizeCommentEvent(input, type, new Date(), (name, id) => name?.toLowerCase() === scope.subredditName.toLowerCase() && !!id && scope.threadIds.includes(id));
+  if (await settings.get<boolean>('collectionEnabled') !== true) {
+    // A configured sandbox may be used to diagnose a disabled setting.
+    if (await settings.get<string>('sandboxThreadId')) console.log('[TradeFlair] ignored', type, 'collection-disabled');
+    return;
+  }
+  const {scope, subreddit} = await installation();
+  if (subreddit.type === 'private') console.log('[TradeFlair] received', type);
+  const result = normalizeCommentEvent(input, type, new Date(), (name, id) => name?.toLowerCase() === scope.subredditName.toLowerCase() && !!id && scope.threadIds.includes(id), scope);
+  if (result.status === 'ignored' && subreddit.type === 'private') console.log('[TradeFlair] ignored', type, result.reason);
   if (result.status === 'queued') {
     if (input.comment?.deleted) await removeStoredBodyAndQueueDeletion({...result.record,eventType:'CommentDelete'});
     else await enqueueComment(result.record);
