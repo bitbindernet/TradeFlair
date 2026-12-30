@@ -48,7 +48,7 @@ Requires Node 24+.
 
 ```bash
 cd devvit
-npm install
+npm ci
 npx devvit login
 npm run test:types
 npm run test:unit

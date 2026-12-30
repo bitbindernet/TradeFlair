@@ -6,13 +6,13 @@ import type {
   OnCommentDeleteRequest,
   TriggerResponse,
 } from '@devvit/web/shared';
-import { isTrackedTradeThread } from './config';
-import { normalizeCommentCreate } from './ingest';
+import { isTrackedTradeThread } from './config.ts';
+import { normalizeCommentCreate } from './ingest.ts';
 import {
   enqueueComment,
   getPendingCount,
   removeStoredBodyAndQueueDeletion,
-} from './outbox';
+} from './outbox.ts';
 
 const app = new Hono();
 
@@ -56,7 +56,7 @@ app.post('/internal/triggers/on-comment-delete', async (c) => {
     subredditId: subreddit?.id,
     subredditName: subreddit?.name,
     authorId: input.author?.id,
-    authorName: input.author?.username,
+    authorName: input.author?.name,
     createdAt: toIso(input.createdAt),
     deletedAt: toIso(input.deletedAt),
     observedAt: new Date().toISOString(),

@@ -5,6 +5,7 @@
     "strict": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "rewriteRelativeImportExtensions": true,
     "target": "ES2022",
     "types": ["node"],
     "resolveJsonModule": true,

@@ -1,6 +1,6 @@
 import type { OnCommentCreateRequest } from '@devvit/web/shared';
-import { isTrackedTradeThread } from './config';
-import type { QueuedComment } from './outbox';
+import { isTrackedTradeThread } from './config.ts';
+import type { QueuedComment } from './outbox.ts';
 
 export type CommentIngestResult =
   | { status: 'ignored'; reason: 'missing-comment' | 'untracked-thread' }
@@ -43,7 +43,7 @@ export function normalizeCommentCreate(
       subredditId: subreddit?.id ?? comment.subredditId,
       subredditName: subreddit?.name,
       authorId: input.author?.id,
-      authorName: input.author?.username,
+      authorName: input.author?.name,
       body: comment.body,
       permalink: comment.permalink,
       createdAt: toIso(comment.createdAt),

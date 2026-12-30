@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { OnCommentCreateRequest } from '@devvit/web/shared';
-import { normalizeCommentCreate } from './ingest';
+import { normalizeCommentCreate } from './ingest.ts';
 
 function event(overrides: Partial<OnCommentCreateRequest> = {}): OnCommentCreateRequest {
   return {
@@ -20,7 +20,7 @@ function event(overrides: Partial<OnCommentCreateRequest> = {}): OnCommentCreate
     },
     author: {
       id: 't2_example',
-      username: 'example',
+      name: 'example',
     },
     ...overrides,
   } as OnCommentCreateRequest;
@@ -52,9 +52,11 @@ test('normalizes a tracked CommentCreate event for the Redis outbox', () => {
 });
 
 test('ignores comments from posts that are not configured trade threads', () => {
+  const comment = event().comment;
+  assert.ok(comment);
   const input = event({
     comment: {
-      ...event().comment,
+      ...comment,
       postId: 't3_some_other_post',
     },
   });
