@@ -63,3 +63,9 @@ Action polling (backend endpoints not implemented yet): every five minutes, POST
 POST `/api/devvit/actions/results` with `{subredditId,subredditName,jobId,status,result?,reason?}`. Backend must authenticate, lease one job per installation, persist outcomes, serialize flair mutations per user, and reconcile uncertain outcomes. Result delivery is at-least-once; repeated absolute writes and acknowledgements are guarded, but the flair compare/read/write is not atomic at Reddit. No generic remote Reddit endpoint is exposed. Comment listing is bounded and is not a full historical export.
 
 Only the declared TradeFlair API domain receives permitted data. Do not configure credentials or enable production external access before approval and end-to-end testing. See [REVIEW.md](REVIEW.md).
+
+
+## Terms and Privacy
+
+- [Terms and Conditions](https://tradeflair.bitbinder.net/terms.html)
+- [Privacy Policy](https://tradeflair.bitbinder.net/privacy.html)
