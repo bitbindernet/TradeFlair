@@ -84,3 +84,10 @@ test('batch bounds and individual acknowledgement', async () => {
   await queue.acknowledge([first]);
   assert.equal(await queue.count(), MAX_BATCH_SIZE);
 });
+
+test('pending edit wins over delayed create', async () => {
+  const queue = createOutbox(fakeRedis().redis);
+  await queue.enqueue({...create(),eventType:'CommentUpdate',body:'edited'});
+  await queue.enqueue({...create(),body:'stale'});
+  assert.equal((await queue.peek())[0]?.body,'edited');
+});

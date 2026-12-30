@@ -75,3 +75,11 @@ test('ignores CommentCreate payloads without a usable comment id/post id', () =>
     reason: 'missing-comment',
   });
 });
+
+test('normalizes comment updates and epoch seconds', async () => {
+  const {normalizeCommentEvent,toIso} = await import('./ingest.ts');
+  const result = normalizeCommentEvent(event(), 'CommentUpdate');
+  assert.equal(result.status,'queued');
+  if(result.status==='queued') assert.equal(result.record.eventType,'CommentUpdate');
+  assert.equal(toIso(1700000000),new Date(1700000000000).toISOString());
+});

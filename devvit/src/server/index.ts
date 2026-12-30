@@ -1,92 +1,115 @@
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
-import { createServer, getServerPort, settings } from '@devvit/web/server';
-import type {
-  OnCommentCreateRequest,
-  OnCommentDeleteRequest,
-  TriggerResponse,
-} from '@devvit/web/shared';
-import { isTrackedTradeThread } from './config.ts';
-import { normalizeCommentCreate } from './ingest.ts';
-import {
-  acknowledge,
-  peekPending,
-  enqueueComment,
-  getPendingCount,
-  removeStoredBodyAndQueueDeletion,
-} from './outbox.ts';
-
+import { createServer, getServerPort, settings, context, reddit, redis } from '@devvit/web/server';
+import type { OnCommentCreateRequest, OnCommentUpdateRequest, OnCommentDeleteRequest, TriggerResponse, MenuItemRequest, UiResponse } from '@devvit/web/shared';
+import { getTrackedSubreddit } from './config.ts';
+import { normalizeCommentEvent, toIso } from './ingest.ts';
+import { acknowledge, peekPending, enqueueComment, getPendingCount, removeStoredBodyAndQueueDeletion } from './outbox.ts';
 import { deliverBatch } from './delivery.ts';
+import { createActions } from './reddit/actions.ts';
+import { pollOneAction } from './reddit/transport.ts';
+import { postId, type Scope } from './reddit/scope.ts';
 
 const app = new Hono();
-
-function toIso(value: unknown): string | undefined {
-  if (value == null) return undefined;
-  const date = value instanceof Date ? value : new Date(value as string | number);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
-app.post('/internal/triggers/on-comment-create', async (c) => {
-  const input = await c.req.json<OnCommentCreateRequest>();
-  const result = normalizeCommentCreate(input);
-
-  if (result.status === 'ignored') {
-    console.log(`[TradeFlair] ignored CommentCreate: ${result.reason}`);
-    return c.json<TriggerResponse>({ status: 'ok' });
+async function installation() {
+  const subreddit = await reddit.getCurrentSubreddit();
+  if (context.subredditId !== subreddit.id) throw new Error('Installation mismatch');
+  const threadIds = [...(getTrackedSubreddit(subreddit.name)?.tradeThreadPostIds ?? [])];
+  let sandboxThread: string | undefined;
+  const configured = await settings.get<string>('sandboxThreadId');
+  if (subreddit.type === 'private' && configured) {
+    const id = postId(configured);
+    const post = await reddit.getPostById(id);
+    if (post.subredditId === subreddit.id) { sandboxThread = id; threadIds.push(id); }
   }
-
-  await enqueueComment(result.record);
-
-  console.log(
-    `[TradeFlair] queued ${result.record.commentId} from r/${result.record.subredditName}; pending=${await getPendingCount()}`
-  );
-
-  return c.json<TriggerResponse>({ status: 'ok' });
-});
-
-app.post('/internal/triggers/on-comment-delete', async (c) => {
-  const input = await c.req.json<OnCommentDeleteRequest>();
-  const subreddit = input.subreddit;
-
-  if (!isTrackedTradeThread(subreddit?.name, input.postId)) {
-    return c.json<TriggerResponse>({ status: 'ok' });
-  }
-
-  await removeStoredBodyAndQueueDeletion({
-    eventType: 'CommentDelete',
-    commentId: input.commentId,
-    postId: input.postId,
-    parentId: input.parentId,
-    subredditId: subreddit?.id,
-    subredditName: subreddit?.name,
-    authorId: input.author?.id,
-    authorName: input.author?.name,
-    createdAt: toIso(input.createdAt),
-    deletedAt: toIso(input.deletedAt),
-    observedAt: new Date().toISOString(),
+  const scope: Scope = {subredditId:subreddit.id, subredditName:subreddit.name, threadIds};
+  const actions = createActions(reddit, subreddit, scope, {
+    get: id => redis.hGet('tradeflair:reply-claims', id),
+    claim: async id => (await redis.hSetNX('tradeflair:reply-claims', id, 'pending')) === 1,
+    complete: async (id, replyId) => { await redis.hSet('tradeflair:reply-claims', {[id]:replyId}); },
   });
-
-  console.log(`[TradeFlair] queued deletion tombstone for ${input.commentId}`);
-  return c.json<TriggerResponse>({ status: 'ok' });
+  return {subreddit, scope, actions, sandboxThread};
+}
+const ok: TriggerResponse = {status:'ok'};
+async function requireModerator(subreddit: Awaited<ReturnType<typeof reddit.getCurrentSubreddit>>) {
+  const user = await reddit.getCurrentUser();
+  if (!user || !(await subreddit.getModerators({username:user.username,limit:1}).all()).some(mod => mod.username.toLowerCase() === user.username.toLowerCase())) throw new Error('Moderator required');
+}
+async function collect(input: OnCommentCreateRequest | OnCommentUpdateRequest, type: 'CommentCreate' | 'CommentUpdate') {
+  if (await settings.get<boolean>('collectionEnabled') !== true) return;
+  const {scope} = await installation();
+  if (input.subreddit?.id !== scope.subredditId) return;
+  const result = normalizeCommentEvent(input, type, new Date(), (name, id) => name?.toLowerCase() === scope.subredditName.toLowerCase() && !!id && scope.threadIds.includes(id));
+  if (result.status === 'queued') {
+    if (input.comment?.deleted) await removeStoredBodyAndQueueDeletion({...result.record,eventType:'CommentDelete'});
+    else await enqueueComment(result.record);
+    console.log("[TradeFlair] collected",type,"pending",await getPendingCount());
+  }
+}
+app.post('/internal/triggers/on-comment-create', async c => {
+  await collect(await c.req.json<OnCommentCreateRequest>(), 'CommentCreate');
+  return c.json(ok);
 });
-
-app.post('/internal/tasks/drain-outbox', async (c) => {
-  // Default OFF: even a development upload must not send Reddit data externally.
-  if (await settings.get<boolean>('deliveryEnabled') !== true) {
-    return c.json({ status: 'disabled' });
-  }
+app.post('/internal/triggers/on-comment-update', async c => {
+  await collect(await c.req.json<OnCommentUpdateRequest>(), 'CommentUpdate');
+  return c.json(ok);
+});
+app.post('/internal/triggers/on-comment-delete', async c => {
+  const input = await c.req.json<OnCommentDeleteRequest>();
+  const {scope} = await installation();
+  if (input.subreddit?.id !== scope.subredditId || !scope.threadIds.includes(input.postId)) return c.json(ok);
+  await removeStoredBodyAndQueueDeletion({
+    eventType:'CommentDelete', commentId:input.commentId, postId:input.postId,
+    subredditId:scope.subredditId, subredditName:scope.subredditName, observedAt:new Date().toISOString(), deletedAt:toIso(input.deletedAt),
+  });
+  console.log("[TradeFlair] collected CommentDelete pending",await getPendingCount());
+  return c.json(ok);
+});
+app.post('/internal/tasks/drain-outbox', async c => {
+  if (await settings.get<boolean>('deliveryEnabled') !== true) return c.json({status:'disabled'});
+  const {subreddit} = await installation();
+  if (subreddit.type === 'private') return c.json({status:'sandbox-external-disabled'});
   const token = await settings.get<string>('deliveryToken');
-  if (!token?.trim() || token.length < 32) {
-    console.warn('[TradeFlair] delivery enabled but API token missing');
-    return c.json({ status: 'missing-token' }, 503);
-  }
-  const result = await deliverBatch({ token, queue: { peek: peekPending, acknowledge } });
-  console.log('[TradeFlair] delivery', JSON.stringify({ ...result, pending: await getPendingCount() }));
+  if (!token?.trim() || token.length < 32) return c.json({status:'missing-token'}, 503);
+  const result = await deliverBatch({token, queue:{peek:peekPending, acknowledge}});
+  console.log('[TradeFlair] delivery', JSON.stringify({...result,pending:await getPendingCount()}));
   return c.json(result);
 });
-
-serve({
-  fetch: app.fetch,
-  createServer,
-  port: getServerPort(),
+app.post('/internal/tasks/poll-actions', async c => {
+  if (await settings.get<boolean>('actionsEnabled') !== true) return c.json({status:'disabled'});
+  const {scope, actions, subreddit} = await installation();
+  if (!scope.threadIds.length || subreddit.type === 'private') return c.json({status:'out-of-scope'});
+  const token = await settings.get<string>('deliveryToken');
+  if (!token || token.length < 32) return c.json({status:'missing-token'},503);
+  const result = await pollOneAction({scope, token, writesEnabled:await settings.get<boolean>('redditWritesEnabled') === true, execute:actions.execute});
+  console.log('[TradeFlair] actions', JSON.stringify(result));
+  return c.json(result);
 });
+app.post('/internal/menu/inspect', async c => {
+  try {
+    const {targetId} = await c.req.json<MenuItemRequest>();
+    const {actions, subreddit} = await installation();
+    await requireModerator(subreddit);
+    const comment = await actions.comments.read(targetId);
+    if (!comment.authorName) return c.json<UiResponse>({showToast:'TradeFlair: unavailable comment'});
+    await actions.flair.read(comment.authorName);
+    return c.json<UiResponse>({showToast:'TradeFlair: comment and user flair read successfully'});
+  } catch {return c.json<UiResponse>({showToast:'TradeFlair: comment not available in tracked scope'});}
+});
+app.post('/internal/menu/sandbox', async c => {
+  try {
+    const {targetId} = await c.req.json<MenuItemRequest>();
+    const {actions, sandboxThread, subreddit} = await installation();
+    await requireModerator(subreddit);
+    const testUser = await settings.get<string>('sandboxUsername');
+    if (!sandboxThread || !testUser || await settings.get<boolean>('sandboxWritesEnabled') !== true) return c.json<UiResponse>({showToast:'TradeFlair: private sandbox and test write settings required'});
+    const comment = await actions.comments.read(targetId);
+    if (comment.postId !== sandboxThread || comment.authorName?.toLowerCase() !== testUser.toLowerCase() || !comment.parentId.startsWith('t1_')) return c.json<UiResponse>({showToast:'TradeFlair: use a confirmation reply by the configured test account'});
+    await actions.comments.list({postId:sandboxThread,limit:10});
+    const flair = await actions.flair.read(testUser);
+    await actions.flair.update({username:testUser,text:await settings.get<string>('sandboxFlairText') ?? 'Trades: 1',expectedText:flair.text},true);
+    await actions.messaging.replyAdded(targetId,true);
+    return c.json<UiResponse>({showToast:'TradeFlair: comment read/list, flair update and acknowledgement passed'});
+  } catch {return c.json<UiResponse>({showToast:'TradeFlair: sandbox test failed or requires reconciliation'});}
+});
+serve({fetch:app.fetch,createServer,port:getServerPort()});

@@ -2,7 +2,7 @@ import { redis } from '@devvit/web/server';
 import { createOutbox } from './queue.ts';
 
 export type QueuedComment = {
-  eventType: 'CommentCreate' | 'CommentDelete';
+  eventType: 'CommentCreate' | 'CommentUpdate' | 'CommentDelete';
   commentId: string;
   postId: string;
   parentId?: string;

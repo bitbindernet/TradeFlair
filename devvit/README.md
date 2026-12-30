@@ -1,102 +1,55 @@
-# TradeFlair Devvit
+# TradeFlair Devvit adapter
 
-Initial Devvit port of the TradeFlair Reddit-facing ingestion layer.
+TradeFlair helps participating trading communities record confirmed trades and update user flair. This application replaces the Reddit-facing PRAW calls; trade matching, counting, overrides, storage and management stay external. The app runs as its own Reddit identity, installed per subreddit by moderators.
 
-## v0.0.1 scope
+## Capabilities
 
-This version intentionally does **not** contain trade-confirmation logic or update user flair. It only:
+- Collect create, edit and delete events on explicitly tracked trade threads; send durable bounded batches to the TradeFlair API only when enabled.
+- Read a comment or bounded list of recent comments/replies within the configured trade-thread scope.
+- Read/list user flair in the installation; set absolute flair text with an expected-current-value check (never increment here).
+- Reply with the fixed acknowledgement `Added!` to a confirmation reply; check for an existing app reply and persist an idempotency claim. Ambiguous outcomes require reconciliation rather than blind retries.
+- Moderator-only inspection and private sandbox test, independent of the external API.
 
-1. receives Reddit `CommentCreate` events,
-2. filters them to configured trade threads,
-3. normalizes and stores the comment in Redis,
-4. places the Reddit comment fullname in a FIFO-style Redis outbox,
-5. records `CommentDelete` events as tombstones and removes stored body content.
+All external delivery, action polling, new comment collection and production writes default off. Private communities cannot send data to the external API or poll for external jobs. No arbitrary reply text, cross-subreddit jobs or public write-test menu. Production trade thread IDs are in `src/server/config.ts`; verify all IDs before enabling.
 
-The next phase will drain this outbox to the existing TradeFlair API/MySQL backend.
+## Local validation
 
-## Subreddit and trade-thread configuration
+Node 24; from `devvit/`:
 
-Edit `src/server/config.ts`.
-
-Current seed configuration:
-
-| Subreddit | User-flair capability required | Trade thread |
-| --- | --- | --- |
-| `Currencytradingcards` | yes | `t3_1456rzb` |
-| `CCAutoFlare` | yes | `t3_1j4k61w` |
-| `Spacetradingcards` | yes | not yet configured |
-
-Devvit apps are installed per subreddit. A single installation cannot discover every subreddit on which another installation exists, so the explicit allow-list is deliberate. The event payload supplies the current subreddit and the app rejects anything not present in this configuration.
-
-## Redis schema
-
-`tradeflair:comments` is a Redis hash:
-
-- field: Reddit comment fullname (`t1_...`)
-- value: normalized JSON payload
-
-`tradeflair:outbox` is a sorted set:
-
-- member: Reddit comment fullname (`t1_...`)
-- score: first queued timestamp in milliseconds
-
-Because both structures use the Reddit comment fullname as the identity, repeated trigger delivery is idempotent. The stored payload is updated while the outbox contains only one work item.
-
-## Local development
-
-Requires Node 24+.
-
-```bash
-cd devvit
+```sh
 npm ci
-npx devvit login
 npm run test:types
 npm run test:unit
 npm run build
-npm run dev
 ```
 
-`npm run dev` starts a Devvit playtest.
+The Vite build creates `dist/server/index.cjs`. The CLI packages the app using `devvit.json`. GitHub upload is explicitly manual; merging source is not publishing.
 
-## Upload and publish
+## Private Reddit playtest
 
-```bash
-npm run deploy
-npx devvit publish
-```
+1. Use a private subreddit you moderate (not a live trade community). Create a dummy trade post and a top-level trade comment with a nested confirmation reply from a consenting test account.
+2. Run `npx devvit login` and `npx devvit playtest r/YOUR_PRIVATE_SUBREDDIT`. If the name is already registered, authenticate as its owner. Do not invoke publish yet.
+3. Under app installation settings, configure the post fullname (`t3_...`) as Sandbox trade post ID, the test account username (without u/), desired test flair (e.g. Trades: 1), and enable sandbox writes. Keep external delivery, polling and production writes disabled.
+4. On the nested confirmation comment, as moderator select **TradeFlair: inspect comment**. Expect successful scoped comment/flair read. Select **TradeFlair: private sandbox test**; expect a flair update and an Added! reply from the installed app. Repeat; no second reply or increment should occur.
+5. Try the action on an unrelated comment, as the wrong test account, or with sandbox writes disabled; expect rejection and no writes.
+6. Optionally enable collection only for dummy data. Create, edit and delete a test comment on the test thread, verify trigger logs and queue state in Devvit; verify unrelated post comments are not collected. Disable collection and sandbox writes afterward. Private sandbox data must not be sent externally.
+7. Capture result evidence and complete REVIEW.md before upload/submission. The installed test must be exercised; mocked tests do not prove hosted Reddit APIs work.
 
-The GitHub deploy workflow performs `devvit upload` only. Publishing remains a deliberate/manual release step. This scaffold requests HTTP Fetch access for the existing TradeFlair API hostname, but does not send Reddit content off-platform. Confirm domain approval and review the data-handling policy before enabling delivery.
+## Integration contract
 
-## GitHub Actions authentication
+Comment outbox: POST HTTPS `/api/devvit/comments/batch`, bearer secret, version-specific acknowledgements. CommentCreate/CommentUpdate/CommentDelete snapshots. Deletes are terminal; delayed creates cannot supersede an edit in the pending queue. The companion staging schema must be applied before enabling delivery. The staging inbox does not alter trade counts.
 
-Add a repository Actions secret named `DEVVIT_TOKEN` containing the full JSON contents of your local Devvit token file after `npx devvit login`:
+Action polling (backend endpoints not implemented yet): every five minutes, POST `/api/devvit/actions/next` with bearer token and JSON `{subredditId, subredditName, limit:1}`. Return `{"job":null}` or `{"job":{"jobId":"unique-id","subredditId":"t5_...","type":"read-comment","commentId":"t1_..."}}`.
 
-PowerShell:
+| type | arguments |
+| --- | --- |
+| read-comment | commentId |
+| list-comments | postId, optional parentCommentId, limit (1–50, default 25) |
+| read-flair | username |
+| list-flair | optional limit, after cursor |
+| set-flair | username, text, expectedText (string or null) |
+| reply-added | commentId |
 
-```powershell
-Get-Content "$env:USERPROFILE\.devvit\token" -Raw
-```
+POST `/api/devvit/actions/results` with `{subredditId,subredditName,jobId,status,result?,reason?}`. Backend must authenticate, lease one job per installation, persist outcomes, serialize flair mutations per user, and reconcile uncertain outcomes. Result delivery is at-least-once; repeated absolute writes and acknowledgements are guarded, but the flair compare/read/write is not atomic at Reddit. No generic remote Reddit endpoint is exposed. Comment listing is bounded and is not a full historical export.
 
-The workflow exposes it to the CLI as `DEVVIT_AUTH_TOKEN`.
-
-## v0.0.2 transport (issue #8)
-
-- A scheduled task attempts up to 20 oldest queue records every five minutes.
-- HTTP Fetch uses the exact approved HTTPS hostname and a secret bearer token.
-- The API returns durable per-record receipts (comment fullname plus snapshot version).
-- Redis removes only the matching snapshot after receipt; a newer event remains queued.
-- Redirects, timeouts, invalid responses and rejected records are retained for retry.
-- Delete tombstones replace pending payloads and prevent late create delivery from resurrecting content.
-- Logs contain counts, queue age and HTTP status, not message bodies or tokens.
-
-Delivery is **disabled by default per subreddit**, and the API token defaults to unset.
-Do not enable it on production installations until a test database/playtest validates the
-flow, Reddit approves data transfer, and the privacy/deletion path is ready.
-Configure the global secret `deliveryToken` to match the service-side
-`TRADEFLAIR_DEVVIT_TOKEN` (random, at least 32 characters). Set the subreddit
-`deliveryEnabled` flag only on the selected pilot installation after verifying
-the correct database and thread allow-list.
-
-The backend writes to an isolated MySQL inbox, not the live `users`, `messages`
-or `flair` tables. Issue #10 consumes these events and handles legacy deduplication,
-deletions, and trade processing. See [API setup](../api/README.md).
+Only the declared TradeFlair API domain receives permitted data. Do not configure credentials or enable production external access before approval and end-to-end testing. See [REVIEW.md](REVIEW.md).

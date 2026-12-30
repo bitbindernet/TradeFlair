@@ -28,7 +28,7 @@ function ConvertTo-DevvitInboxRecord {
         $Record.postId -cnotmatch '^t3_[a-z0-9]{1,13}$' -or
         $Record.version -cnotmatch '^[a-f0-9]{64}$' -or
         $Record.subredditName -cnotmatch '^[A-Za-z0-9_]{2,21}$' -or
-        $Record.eventType -cnotin @('CommentCreate','CommentDelete')) {
+        $Record.eventType -cnotin @('CommentCreate','CommentUpdate','CommentDelete')) {
         throw 'Invalid record identity'
     }
     if ($Record.subredditId -and $Record.subredditId -cnotmatch '^t5_[a-z0-9]{1,13}$') { throw 'Invalid subreddit ID' }
@@ -46,7 +46,7 @@ function ConvertTo-DevvitInboxRecord {
         observedAt = $observed.ToString('o')
     }
 
-    if ($Record.eventType -ceq 'CommentCreate') {
+    if ($Record.eventType -cne 'CommentDelete') {
         if ($Record.parentId -isnot [string] -or $Record.parentId -cnotmatch '^t[13]_[a-z0-9]{1,13}$') { throw 'Invalid parent' }
         if ($Record.parentId.StartsWith('t3_') -and $Record.parentId -cne $Record.postId) { throw 'Invalid post parent' }
         if ($Record.body -isnot [string] -or $Record.body.Length -gt 40000) { throw 'Invalid body' }
@@ -92,13 +92,16 @@ INSERT INTO devvit_comment_inbox (comment_id, trade_thread_id, event_type, obser
 VALUES (@commentId, @threadId, @eventType, @observedAt, @payload)
 ON DUPLICATE KEY UPDATE
   payload = IF(trade_thread_id = VALUES(trade_thread_id) AND event_type <> 'CommentDelete'
+               AND NOT (event_type = 'CommentUpdate' AND VALUES(event_type) = 'CommentCreate')
                AND (VALUES(event_type) = 'CommentDelete' OR VALUES(observed_at) >= observed_at),
                VALUES(payload), payload),
   observed_at = IF(trade_thread_id = VALUES(trade_thread_id) AND event_type <> 'CommentDelete'
-                   AND (VALUES(event_type) = 'CommentDelete' OR VALUES(observed_at) >= observed_at),
+                   AND NOT (event_type = 'CommentUpdate' AND VALUES(event_type) = 'CommentCreate')
+               AND (VALUES(event_type) = 'CommentDelete' OR VALUES(observed_at) >= observed_at),
                    VALUES(observed_at), observed_at),
-  event_type = IF(trade_thread_id = VALUES(trade_thread_id) AND VALUES(event_type) = 'CommentDelete',
-                  'CommentDelete', event_type)
+  event_type = IF(trade_thread_id = VALUES(trade_thread_id) AND event_type <> 'CommentDelete'
+                  AND (VALUES(event_type) = 'CommentDelete' OR (VALUES(event_type) = 'CommentUpdate' AND VALUES(observed_at) >= observed_at)),
+                  VALUES(event_type), event_type)
 '@ -Parameters @{commentId=$Record.CommentId; threadId=[int]$thread; eventType=$Record.EventType; observedAt=$Record.ObservedAt; payload=$Record.Payload} -ErrorAction Stop
     $owner = Invoke-SqlScalar -ConnectionName $ConnectionName -Query 'SELECT trade_thread_id FROM devvit_comment_inbox WHERE comment_id = @commentId' -Parameters @{commentId=$Record.CommentId} -ErrorAction Stop
     if ([int]$owner -ne [int]$thread) { throw 'Comment belongs to another trade thread' }
