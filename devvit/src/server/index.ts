@@ -8,7 +8,7 @@ import { acknowledge, peekPending, enqueueComment, getPendingCount, removeStored
 import { deliverBatch } from './delivery.ts';
 import { createActions } from './reddit/actions.ts';
 import { pollOneAction } from './reddit/transport.ts';
-import { postId, type Scope } from './reddit/scope.ts';
+import { ActionError, postId, type Scope } from './reddit/scope.ts';
 
 const app = new Hono();
 async function installation() {
@@ -97,19 +97,34 @@ app.post('/internal/menu/inspect', async c => {
   } catch {return c.json<UiResponse>({showToast:'TradeFlair: comment not available in tracked scope'});}
 });
 app.post('/internal/menu/sandbox', async c => {
+  let stage = 'request';
   try {
     const {targetId} = await c.req.json<MenuItemRequest>();
+    stage = 'installation';
     const {actions, sandboxThread, subreddit} = await installation();
+    stage = 'moderator-check';
     await requireModerator(subreddit);
+    stage = 'sandbox-settings';
     const testUser = await settings.get<string>('sandboxUsername');
     if (!sandboxThread || !testUser || await settings.get<boolean>('sandboxWritesEnabled') !== true) return c.json<UiResponse>({showToast:'TradeFlair: private sandbox and test write settings required'});
+    stage = 'read-comment';
     const comment = await actions.comments.read(targetId);
     if (comment.postId !== sandboxThread || comment.authorName?.toLowerCase() !== testUser.toLowerCase() || !comment.parentId.startsWith('t1_')) return c.json<UiResponse>({showToast:'TradeFlair: use a confirmation reply by the configured test account'});
+    stage = 'list-comments';
     await actions.comments.list({postId:sandboxThread,limit:10});
+    stage = 'read-flair';
     const flair = await actions.flair.read(testUser);
+    stage = 'set-flair';
     await actions.flair.update({username:testUser,text:await settings.get<string>('sandboxFlairText') ?? 'Trades: 1',expectedText:flair.text},true);
+    stage = 'reply-added';
     await actions.messaging.replyAdded(targetId,true);
+    console.log('[TradeFlair] sandbox test passed');
     return c.json<UiResponse>({showToast:'TradeFlair: comment read/list, flair update and acknowledgement passed'});
-  } catch {return c.json<UiResponse>({showToast:'TradeFlair: sandbox test failed or requires reconciliation'});}
+  } catch (error) {
+    // Never emit raw SDK errors or user data: they can contain sensitive request details.
+    const reason = error instanceof ActionError ? error.code : 'reddit-operation-failed';
+    console.warn('[TradeFlair] sandbox failed', JSON.stringify({stage,reason}));
+    return c.json<UiResponse>({showToast:`TradeFlair: ${stage} failed (${reason})`});
+  }
 });
 serve({fetch:app.fetch,createServer,port:getServerPort()});
