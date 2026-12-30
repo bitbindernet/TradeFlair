@@ -3,7 +3,7 @@
 CREATE TABLE IF NOT EXISTS devvit_comment_inbox (
     comment_id VARCHAR(45) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     trade_thread_id INT NOT NULL,
-    event_type ENUM('CommentCreate','CommentDelete') NOT NULL,
+    event_type ENUM('CommentCreate','CommentUpdate','CommentDelete') NOT NULL,
     observed_at DATETIME(3) NOT NULL,
     payload JSON NOT NULL,
     received_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

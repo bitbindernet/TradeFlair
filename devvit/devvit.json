@@ -1,13 +1,14 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "tradeflair",
+  "name": "tradeflair-devvit",
   "server": {
     "dir": "dist/server",
     "entry": "index.cjs"
   },
   "triggers": {
     "onCommentCreate": "/internal/triggers/on-comment-create",
-    "onCommentDelete": "/internal/triggers/on-comment-delete"
+    "onCommentDelete": "/internal/triggers/on-comment-delete",
+    "onCommentUpdate": "/internal/triggers/on-comment-update"
   },
   "scripts": {
     "build": "vite build",
@@ -28,6 +29,10 @@
       "drainOutbox": {
         "endpoint": "/internal/tasks/drain-outbox",
         "cron": "*/5 * * * *"
+      },
+      "pollActions": {
+        "endpoint": "/internal/tasks/poll-actions",
+        "cron": "*/5 * * * *"
       }
     }
   },
@@ -44,7 +49,58 @@
         "type": "boolean",
         "label": "Enable external comment delivery",
         "defaultValue": false
+      },
+      "collectionEnabled": {
+        "type": "boolean",
+        "label": "Collect tracked trade comments",
+        "defaultValue": false
+      },
+      "actionsEnabled": {
+        "type": "boolean",
+        "label": "Poll external TradeFlair actions",
+        "defaultValue": false
+      },
+      "redditWritesEnabled": {
+        "type": "boolean",
+        "label": "Allow production flair and acknowledgement writes",
+        "defaultValue": false
+      },
+      "sandboxThreadId": {
+        "type": "string",
+        "label": "Private sandbox trade post ID (t3_...)"
+      },
+      "sandboxUsername": {
+        "type": "string",
+        "label": "Consenting private sandbox test account"
+      },
+      "sandboxWritesEnabled": {
+        "type": "boolean",
+        "label": "Allow private sandbox test writes",
+        "defaultValue": false
+      },
+      "sandboxFlairText": {
+        "type": "string",
+        "label": "Sandbox test flair text",
+        "defaultValue": "Trades: 1"
       }
     }
+  },
+  "menu": {
+    "items": [
+      {
+        "label": "TradeFlair: inspect comment",
+        "description": "Check tracked trade comment and user flair",
+        "forUserType": "moderator",
+        "location": "comment",
+        "endpoint": "/internal/menu/inspect"
+      },
+      {
+        "label": "TradeFlair: private sandbox test",
+        "description": "Test flair update and confirmation reply in a private community",
+        "forUserType": "moderator",
+        "location": "comment",
+        "endpoint": "/internal/menu/sandbox"
+      }
+    ]
   }
 }

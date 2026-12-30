@@ -32,6 +32,12 @@ export function createOutbox(redis: QueueRedis) {
           await tx.discard();
           return;
         }
+        const current = await redis.hGet(COMMENTS, record.commentId);
+        if (!deleted && current && JSON.parse(current).eventType === 'CommentUpdate' && record.eventType === 'CommentCreate') {
+          await tx.multi();
+          await tx.discard();
+          return;
+        }
         const score = await redis.zScore(OUTBOX, record.commentId);
         await tx.multi();
         await tx.hSet(COMMENTS, { [record.commentId]: JSON.stringify(payload) });

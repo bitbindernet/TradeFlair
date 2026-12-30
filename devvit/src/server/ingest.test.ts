@@ -75,3 +75,27 @@ test('ignores CommentCreate payloads without a usable comment id/post id', () =>
     reason: 'missing-comment',
   });
 });
+
+test('normalizes comment updates and epoch seconds', async () => {
+  const {normalizeCommentEvent,toIso} = await import('./ingest.ts');
+  const result = normalizeCommentEvent(event(), 'CommentUpdate');
+  assert.equal(result.status,'queued');
+  if(result.status==='queued') assert.equal(result.record.eventType,'CommentUpdate');
+  assert.equal(toIso(1700000000),new Date(1700000000000).toISOString());
+});
+
+test('scoped update without subreddit object uses verified installation name', async () => {
+  const {normalizeCommentEvent} = await import('./ingest.ts');
+  const scope = {subredditId:'t5_currency', subredditName:'Currencytradingcards', threadIds:['t3_1456rzb']};
+  const result = normalizeCommentEvent(event({subreddit:undefined}), 'CommentUpdate', new Date(), undefined, scope);
+  assert.equal(result.status, 'queued');
+  if (result.status === 'queued') assert.equal(result.record.subredditName, scope.subredditName);
+});
+test('scoped event rejects mismatched snapshot or missing community identity', async () => {
+  const {normalizeCommentEvent} = await import('./ingest.ts');
+  const scope = {subredditId:'t5_currency', subredditName:'Currencytradingcards', threadIds:['t3_1456rzb']};
+  const comment = event().comment!;
+  for (const input of [event({comment:{...comment,subredditId:'t5_other'}}),event({subreddit:undefined,comment:{...comment,subredditId:''}})]) {
+    assert.deepEqual(normalizeCommentEvent(input,'CommentCreate',new Date(),undefined,scope),{status:'ignored',reason:'wrong-subreddit'});
+  }
+});

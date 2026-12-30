@@ -27,6 +27,12 @@ Assert-True ($payload.parentId -ceq 't1_older') 'Parent not preserved'
 Assert-True ($payload.body -ceq 'confirmed') 'Body not preserved'
 Assert-True ($null -eq $payload.authorId -and $null -eq $payload.permalink) 'Unnecessary fields retained'
 
+$edited = $event.Clone()
+$edited.eventType = 'CommentUpdate'
+$edited.body = 'edited confirmation'
+$updatePayload = (ConvertTo-DevvitInboxRecord $edited).Payload | ConvertFrom-Json
+Assert-True ($updatePayload.eventType -ceq 'CommentUpdate' -and $updatePayload.body -ceq 'edited confirmation') 'Update was not preserved'
+
 $deleted = $event.Clone()
 $deleted.eventType = 'CommentDelete'
 $tombstone = (ConvertTo-DevvitInboxRecord $deleted).Payload | ConvertFrom-Json
