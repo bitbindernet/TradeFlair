@@ -15,6 +15,12 @@
   },
   "permissions": {
     "reddit": true,
-    "redis": true
+    "redis": true,
+    "http": {
+      "enable": true,
+      "domains": [
+        "api.tradeflair.bitbinder.net"
+      ]
+    }
   }
 }
